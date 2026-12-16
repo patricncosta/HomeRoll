@@ -231,7 +231,12 @@ struct LockGate<Content: View>: View {
     @ViewBuilder let content: () -> Content
     @Environment(AppModel.self) private var app
     @State private var hint: String?
-    @State private var asking = false
+    /// laufende Abfrage (eine neue bricht sie ab)
+    @State private var current: LAContext?
+    /// iOS hat abgebrochen → beim nächsten Aktivwerden der App nochmal fragen
+    @State private var askWhenActive = false
+    @State private var retries = 2
+    @Environment(\.scenePhase) private var phase
 
     var body: some View {
         // nur am Entsperrt-Zustand hängen (nicht an der Szenen-Phase): Während der Face-ID-/Code-Abfrage ist die App
@@ -242,8 +247,8 @@ struct LockGate<Content: View>: View {
             VStack(spacing: 16) {
                 Image(systemName: "lock.fill").font(.system(size: 44)).foregroundStyle(.secondary)
                 Text(Self.prompt).font(.system(size: 22, weight: .bold)).multilineTextAlignment(.center)
-                Button(String(localized: "Album anzeigen")) { Task { await unlock() } }
-                    .font(.system(size: 17)).foregroundStyle(.blue).disabled(asking)
+                Button(String(localized: "Album anzeigen")) { retries = 2; Task { await unlock() } }
+                    .font(.system(size: 17)).foregroundStyle(.blue)
                 if let hint {
                     Text(hint).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
                     Button(String(localized: "Einstellungen öffnen")) {
@@ -259,8 +264,14 @@ struct LockGate<Content: View>: View {
             .task {
                 // erst nach dem Hereinschieben der Seite fragen – sonst brach iOS die Face-ID-Abfrage oft sofort ab
                 try? await Task.sleep(for: .milliseconds(450))
+                retries = 2
                 await unlock()
             }
+            .onChange(of: phase) { _, p in
+                guard p == .active, askWhenActive else { return }
+                Task { try? await Task.sleep(for: .milliseconds(350)); await unlock() }
+            }
+            .onDisappear { current?.invalidate(); current = nil }
         }
     }
 
@@ -275,11 +286,14 @@ struct LockGate<Content: View>: View {
         }
     }
 
-    /// Face ID mit Code als Ausweg (wie Fotos). Jede Abfrage mit frischem Kontext; abgebrochene System-Abfragen einmal wiederholen.
-    private func unlock(retry: Bool = true) async {
-        guard !app.privateUnlocked, !asking else { return }
-        asking = true; defer { asking = false }
+    /// Face ID mit Code als Ausweg (wie Fotos). Jede Abfrage mit frischem Kontext; eine noch laufende wird dabei
+    /// abgebrochen – vorher konnte eine hängende Abfrage den Knopf dauerhaft sperren (GitHub #71). Bricht iOS die
+    /// Abfrage ab (App noch nicht aktiv, Sperrbildschirm, Wechsel), fragt die Sperre erneut, sobald die App aktiv ist.
+    private func unlock() async {
+        guard !app.privateUnlocked else { return }
+        current?.invalidate()
         let ctx = LAContext()
+        current = ctx
         ctx.localizedCancelTitle = String(localized: "Abbrechen")
         ctx.localizedFallbackTitle = String(localized: "Code eingeben")
         var err: NSError?
@@ -294,14 +308,27 @@ struct LockGate<Content: View>: View {
            (bioErr as? LAError)?.code == .biometryNotAvailable {
             hint = String(localized: "Face ID ist für HomeRoll ausgeschaltet. Du kannst es in den Einstellungen erlauben.")
         }
+        // erst fragen, wenn die App wirklich vorn ist – sonst lehnt iOS ab („notInteractive“)
+        if phase != .active { askWhenActive = true; return }
+        askWhenActive = false
         do {
             if try await ctx.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: String(localized: "Geschützte Alben anzeigen")) {
+                guard current === ctx else { return }
                 withAnimation(.snappy) { app.privateUnlocked = true }
             }
-        } catch let e as LAError where retry && (e.code == .systemCancel || e.code == .appCancel) {
-            asking = false
-            try? await Task.sleep(for: .milliseconds(500))
-            await unlock(retry: false)
+        } catch let e as LAError {
+            guard current === ctx else { return }   // von einer neueren Abfrage abgelöst
+            switch e.code {
+            case .systemCancel, .appCancel, .notInteractive:
+                if phase == .active, retries > 0 {
+                    retries -= 1
+                    try? await Task.sleep(for: .milliseconds(500))
+                    await unlock()
+                } else {
+                    askWhenActive = true
+                }
+            default: break   // abgebrochen oder fehlgeschlagen: Knopf „Album anzeigen“ bleibt
+            }
         } catch {}
     }
 }

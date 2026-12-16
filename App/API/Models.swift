@@ -320,6 +320,14 @@ enum Fmt {
         }
     }
 
+    /// Position mit Hundertstelsekunden wie Apples Spul-Anzeige: 0:03.27 (GitHub #74)
+    static func precise(_ seconds: Double) -> String {
+        let cs = Int((max(0, seconds) * 100).rounded(.down))
+        let s = cs / 100
+        return s >= 3600 ? String(format: "%d:%02d:%02d.%02d", s / 3600, (s % 3600) / 60, s % 60, cs % 100)
+                         : String(format: "%d:%02d.%02d", s / 60, s % 60, cs % 100)
+    }
+
     static func duration(_ ms: Int?) -> String {
         guard let ms else { return "" }
         let s = ms / 1000

@@ -35,6 +35,7 @@ struct RootView: View {
             if timeline.buckets.isEmpty { await timeline.showCached() }
             Task { await ImmichClient.shared.prepareVideo() }
             Task { await LockedFolder.lock() }   // falls die App mit offenem gesperrten Ordner beendet wurde
+            Task { try? await Task.sleep(for: .seconds(4)); await UpdateCheck.shared.run() }
             var reloaded = false
             if let me = try? await ImmichClient.shared.me() {
                 app.userID = me.id; app.userName = me.name; reloaded = await timeline.setUser(me.id)
@@ -90,6 +91,15 @@ struct RootView: View {
                 .presentationBackground(.clear)
         }
         .fullScreenCover(isPresented: $app.showSearch) { SearchView() }
+        // neue Version auf GitHub (GitHub #76)
+        .alert(String(localized: "HomeRoll \(UpdateCheck.shared.available?.version ?? "") ist da"),
+               isPresented: Binding(get: { UpdateCheck.shared.available != nil && app.viewer == nil }, set: { if !$0 { UpdateCheck.shared.available = nil } })) {
+            Button(String(localized: "Zur Version")) { UIApplication.shared.open(UpdateCheck.page); UpdateCheck.shared.available = nil }
+            Button(String(localized: "Diese Version überspringen")) { UpdateCheck.shared.skip() }
+            Button(String(localized: "Später"), role: .cancel) { UpdateCheck.shared.available = nil }
+        } message: {
+            Text(UpdateCheck.summary(UpdateCheck.shared.available?.notes ?? ""))
+        }
         // Tippen aufs Widget: homeroll://memory/<id> bzw. homeroll://asset/<id>
         .onOpenURL { open($0) }
         .onReceive(NotificationCenter.default.publisher(for: .openFotosURL)) { n in if let u = n.object as? URL { open(u) } }

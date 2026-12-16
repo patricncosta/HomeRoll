@@ -52,12 +52,17 @@ struct ViewerView: View {
 
     var body: some View {
         ZStack {
-            Color.black.opacity(blackLevel * Double(max(0, 1 - dragProgress * 2.5))).ignoresSafeArea()   // Raster scheint schnell durch (#63)
-                .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
+            Color.black.opacity(blackLevel * Double(max(0, 1 - dragProgress * 2.5)))   // Raster scheint schnell durch (#63)
+                // ganzes Fenster = Fläche + sichere Ränder; ohne die Ränder landete der Hinflug ~48 pt zu hoch (GitHub #72)
+                .onGeometryChange(for: CGSize.self) { g in
+                    CGSize(width: g.size.width + g.safeAreaInsets.leading + g.safeAreaInsets.trailing,
+                           height: g.size.height + g.safeAreaInsets.top + g.safeAreaInsets.bottom)
+                } action: { size in
                     screen = size
                     if flyInPending { flyInPending = false; flyIn() }
                     else if shown == 0 { withAnimation(.easeOut(duration: 0.22)) { shown = 1; blackLevel = 1 } }
                 }
+                .ignoresSafeArea()
             TabView(selection: $selection) {
                 ForEach(assets) { a in
                     Page(asset: a, isCurrent: a.id == selection, chrome: $chrome, video: video,

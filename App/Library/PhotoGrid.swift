@@ -42,7 +42,7 @@ final class GridController {
             v.contentOffset.y = min(maxY, max(-v.contentInset.top, f.midY - v.bounds.height / 2))
             v.layoutIfNeeded()
         }
-        return f.offsetBy(dx: 0, dy: -v.contentOffset.y)
+        return v.convert(f, to: nil)   // Fensterkoordinaten (das Raster liegt nicht überall ganz oben)
     }
 }
 
@@ -599,7 +599,7 @@ struct PhotoGrid: UIViewRepresentable {
             }
             guard case .asset(let a, _) = parent.items[ip.item] else { return }
             if parent.selection != nil { parent.onToggle(a.id) }
-            else { parent.onOpen(ip.item, attr.frame.offsetBy(dx: 0, dy: -cv.contentOffset.y)) }
+            else { parent.onOpen(ip.item, cv.convert(attr.frame, to: nil)) }
         }
 
         // MARK: Kontextmenü (langes Drücken) – UIKit statt SwiftUI-.contextMenu an jeder Kachel
@@ -618,7 +618,7 @@ struct PhotoGrid: UIViewRepresentable {
             guard let i = (config.identifier as? NSNumber)?.intValue,
                   let attr = cv.layoutAttributesForItem(at: IndexPath(item: i, section: 0)) else { return }
             animator.preferredCommitStyle = .dismiss
-            animator.addCompletion { [weak self] in self?.parent.onOpen(i, attr.frame.offsetBy(dx: 0, dy: -cv.contentOffset.y)) }
+            animator.addCompletion { [weak self] in self?.parent.onOpen(i, cv.convert(attr.frame, to: nil)) }
         }
 
         func collectionView(_ cv: UICollectionView, prefetchItemsAt ips: [IndexPath]) {

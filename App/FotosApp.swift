@@ -191,11 +191,14 @@ final class AppModel {
     /// Bildschirm-Rahmen der Kachel, zu der das Foto beim Wischen nach unten zurückfliegt (nur die Mediathek kennt ihn;
     /// sonst nil → Apples Zoom-Übergang). Eigener Rückflug, weil Apples Übergang das Raster dabei verkleinert (GitHub #63).
     var zoomRect: CGRect?
+    /// welches Raster das Foto geöffnet hat (nur dieses meldet beim Weiterwischen den neuen Kachel-Rahmen)
+    var zoomOwner: String?
 
-    func open(_ assets: [Asset], at index: Int, from rect: CGRect? = nil) {
+    func open(_ assets: [Asset], at index: Int, from rect: CGRect? = nil, owner: String? = nil) {
         guard !assets.isEmpty else { return }
         var i = min(max(index, 0), assets.count - 1)
         zoomRect = rect
+        zoomOwner = rect == nil ? nil : owner
         zoomID = assets[i].id
         // Einzelansicht baut je Objekt Seite + Vorschauleiste → bei 80 000 Objekten Sekunden zum Auf-/Abbauen.
         // Ein Fenster von 1 000 um das angetippte Foto reicht zum Wischen.

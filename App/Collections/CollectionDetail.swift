@@ -134,6 +134,7 @@ struct AssetGridScreen: View {
     @AppStorage("collections.newestFirst") private var newestFirst = true
     @AppStorage("collections.columns") private var columns = 3
     @State private var grid = GridController()
+    @State private var gridID = UUID().uuidString
 
     private var sorted: [Asset] { assets.sorted { newestFirst ? $0.date > $1.date : $0.date < $1.date } }
 
@@ -148,7 +149,8 @@ struct AssetGridScreen: View {
                           hiddenID: app.viewer != nil ? app.zoomID : nil, me: app.userID,
                           onTop: { _ in }, onShow: { _ in },
                           onColumns: { columns = $0 },
-                          onOpen: { i, _ in app.open(list, at: i) },
+                          // wie in der Mediathek: das Foto fliegt aus seiner Kachel und wieder hinein (GitHub #72)
+                          onOpen: { i, rect in app.open(list, at: i, from: rect, owner: gridID) },
                           onToggle: { app.toggle($0) }, onSelect: { app.selected = $0 },
                           menu: { a in AssetMenuUIKit.context(a, app: app, timeline: timeline) { onRemove?(a.id) } },
                           autoplay: app.autoplay && app.viewer == nil && app.memory == nil, startAtTop: newestFirst)
@@ -161,6 +163,11 @@ struct AssetGridScreen: View {
             ScreenHeader(title: title, subtitle: subtitle, menu: AnyView(HStack(spacing: 10) { headerButtons(list) }), back: back)
         }
         .onDisappear { app.endSelection() }
+        // in der Einzelansicht weitergewischt → Kachel dieses Fotos ins Bild holen, dorthin zurückfliegen
+        .onChange(of: app.zoomID) { _, id in
+            guard app.viewer != nil, app.zoomOwner == gridID, let i = sorted.firstIndex(where: { $0.id == id }) else { return }
+            app.zoomRect = grid.frame(of: i, reveal: true)
+        }
         .overlay {
             if loading { ProgressView() }
             else if assets.isEmpty { ContentUnavailableView(String(localized: "Keine Fotos oder Videos"), systemImage: "photo.on.rectangle") }

@@ -22,6 +22,8 @@ final class VideoState {
     private(set) var unplayable = false
     /// Beim Ziehen am Filmstreifen nicht vom Player überschreiben lassen
     @ObservationIgnored var scrubbing = false
+    /// für die Anzeige: gerade wird gespult (Zeit mit Hundertstel statt Restzeit)
+    private(set) var isScrubbing = false
     @ObservationIgnored private var timeObserver: Any?
     @ObservationIgnored private var endObserver: NSObjectProtocol?
     @ObservationIgnored private var framesTask: Task<Void, Never>?
@@ -149,9 +151,22 @@ final class VideoState {
 
     func beginScrub() {
         guard player != nil else { return }
-        scrubbing = true
+        scrubbing = true; isScrubbing = true
         player?.pause()
         playing = false
+    }
+
+    /// Bild für Bild vor/zurück (angehalten), wie in Fotos (GitHub #74).
+    func step(_ frames: Int) {
+        guard let p = player, let item = p.currentItem else { return }
+        if playing { pause() }
+        item.step(byCount: frames)
+        time = max(0, min(duration, p.currentTime().seconds))
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(60))
+            guard let self, let p = self.player else { return }
+            self.time = max(0, min(self.duration, p.currentTime().seconds))
+        }
     }
 
     func scrub(to fraction: Double) {
@@ -163,7 +178,7 @@ final class VideoState {
 
     func endScrub(resume: Bool) {
         guard scrubbing else { return }
-        scrubbing = false
+        scrubbing = false; isScrubbing = false
         let t = pendingSeek ?? time
         pendingSeek = nil
         startSeek(t, exact: true)
@@ -191,7 +206,7 @@ final class VideoState {
         timeObserver = nil; endObserver = nil
         framesTask?.cancel(); framesTask = nil
         player = nil; playing = false; time = 0; frames = []; id = ""; slowMo = nil; unplayable = false; pendingPlay = false
-        seeking = false; pendingSeek = nil; scrubbing = false
+        seeking = false; pendingSeek = nil; scrubbing = false; isScrubbing = false
         watchers = []
         if let o = stallObserver { NotificationCenter.default.removeObserver(o) }
         stallObserver = nil
@@ -330,8 +345,24 @@ struct VideoControls: View {
             }
             .glassEffect(.regular.interactive(), in: .circle)
             .accessibilityLabel(video.playing ? String(localized: "Pause") : String(localized: "Wiedergabe"))
+            // angehalten: Bild für Bild vor und zurück
+            if !video.playing {
+                HStack(spacing: 0) {
+                    Button { video.step(-1) } label: {
+                        Image(systemName: "backward.frame.fill").frame(width: 40, height: 40).contentShape(.rect)
+                    }
+                    .accessibilityLabel(String(localized: "Ein Bild zurück"))
+                    Button { video.step(1) } label: {
+                        Image(systemName: "forward.frame.fill").frame(width: 40, height: 40).contentShape(.rect)
+                    }
+                    .accessibilityLabel(String(localized: "Ein Bild vor"))
+                }
+                .font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)
+                .glassEffect(.regular.interactive(), in: .capsule)
+            }
             Spacer()
-            Text(Fmt.duration(Int(max(0, video.duration - video.time) * 1000)))
+            // beim Spulen und angehalten die genaue Stelle (mit Hundertstel), sonst die Restzeit
+            Text(video.isScrubbing || !video.playing ? Fmt.precise(video.time) : Fmt.duration(Int(max(0, video.duration - video.time) * 1000)))
                 .font(.system(size: 13, weight: .semibold).monospacedDigit()).foregroundStyle(.white)
                 .padding(.horizontal, 10).frame(height: 28)
                 .glassEffect(.regular, in: .capsule)

@@ -7,6 +7,7 @@ struct SettingsView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
+    @State private var checkUpdates = UpdateCheck.enabled
 
     /// Was das iPhone selbst vorgibt (Bildschirm-Merkmale, nicht die der App): der Bogen kann ein hängengebliebenes „Dunkel“
     /// tragen, dann stimmte „Gerade: …“ mit der Systemeinstellung nicht überein.
@@ -49,6 +50,14 @@ struct SettingsView: View {
                     Text(String(localized: "Erscheinungsbild", table: "Theme"))
                 } footer: {
                     Text(String(localized: "„Automatisch“ folgt der Einstellung deines iPhones und wechselt mit ihr zwischen Hell und Dunkel. Hell und Dunkel gelten dauerhaft, egal was das iPhone vorgibt.", table: "Theme"))
+                }
+                Section {
+                    Toggle(String(localized: "Auf neue Versionen hinweisen"), isOn: $checkUpdates)
+                        .onChange(of: checkUpdates) { _, on in UpdateCheck.enabled = on; if on { Task { await UpdateCheck.shared.run(force: true) } } }
+                } header: {
+                    Text(String(localized: "Updates"))
+                } footer: {
+                    Text(String(localized: "Fragt höchstens zweimal am Tag bei GitHub nach, ob es eine neue HomeRoll-Version gibt. Mit SideStore oder AltStore und der HomeRoll-Quelle kommen Updates auch dort an."))
                 }
             }
             .navigationTitle(String(localized: "Einstellungen", table: "Theme"))

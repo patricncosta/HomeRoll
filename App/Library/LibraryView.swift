@@ -33,6 +33,12 @@ struct LibraryView: View {
             }
             LibraryHeader(subtitle: app.scale == .all ? gridSubtitle : app.scale == .months ? monthsSubtitle : "")
         }
+        // Monate/Jahre kurz nach dem Start unsichtbar vorbauen: das erste Umschalten hakte sonst (GitHub #73)
+        .task(id: timeline.buckets.isEmpty) {
+            guard !timeline.buckets.isEmpty, !(monthsBuilt && yearsBuilt) else { return }
+            try? await Task.sleep(for: .seconds(1.5))
+            monthsBuilt = true; yearsBuilt = true
+        }
         .overlay {
             if timeline.buckets.isEmpty {
                 if timeline.loading { ProgressView().tint(Color.primary) }
@@ -277,7 +283,7 @@ struct AllGrid: View {
                       zoomRect = rect
                       // noch nicht gesicherte iPhone-Fotos stehen hinter der Server-Zeitleiste
                       let all = app.libraryCustomized ? (query.list ?? []) : timeline.allLoaded + timeline.localAssets.sorted { $0.date < $1.date }
-                      app.open(all, at: all.firstIndex { $0.id == a.id } ?? 0, from: rect)
+                      app.open(all, at: all.firstIndex { $0.id == a.id } ?? 0, from: rect, owner: "library")
                   },
                   onToggle: { app.toggle($0) },
                   onSelect: { app.selected = $0.filter { !$0.hasPrefix(LocalPending.prefix) } },
@@ -360,7 +366,7 @@ struct AllGrid: View {
             .onChange(of: app.zoomID) { _, id in
                 guard app.viewer != nil, let i = cellIndex[id] else { return }
                 zoomRect = grid.frame(of: i, reveal: true)
-                if app.zoomRect != nil { app.zoomRect = zoomRect }   // nur wenn die Mediathek das Foto geöffnet hat
+                if app.zoomOwner == "library" { app.zoomRect = zoomRect }   // nur wenn die Mediathek das Foto geöffnet hat
             }
             .onReceive(NotificationCenter.default.publisher(for: .scrollToNewest)) { _ in grid.scrollToEnd() }
             .task(id: query.key(app, timeline)) {
@@ -511,9 +517,9 @@ struct MonthsList: View {
         ScrollViewReader { proxy in
             List {
                 Color.clear.frame(height: 110).plainRow()
+                // wie Apple: eine Karte je Monat (vorher Tageskarten je Ort, GitHub #73)
                 ForEach(timeline.buckets) { b in
-                    MonthHeader(bucket: b).id(b.timeBucket).plainRow()
-                    MonthDays(bucket: b, subtitle: $subtitle)
+                    MonthRow(bucket: b, subtitle: $subtitle).id(b.timeBucket).plainRow()
                 }
                 Color.clear.frame(height: 100).id("ende").plainRow()
             }
@@ -557,99 +563,57 @@ private extension View {
     }
 }
 
-struct MonthHeader: View {
-    let bucket: TimeBucket
-    var body: some View {
-        Text(Fmt.monthYear.string(from: bucket.monthDate))
-            .font(.system(size: 24, weight: .bold))
-            .padding(.horizontal, 20)
-            .padding(.top, 14)
-            .padding(.bottom, 4)
-            .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-/// Die Tageskarten eines Monats als einzelne Zeilen (Platzhalter, bis der Monat geladen ist).
-struct MonthDays: View {
+/// Eine Monatskarte: Titelfotos der größten Tage, Monat, Orte und Anzahl; Tippen springt in „Alle“ zu diesem Monat.
+struct MonthRow: View {
     let bucket: TimeBucket
     @Binding var subtitle: String
     @Environment(AppModel.self) private var app
     @Environment(TimelineStore.self) private var timeline
-    @Environment(\.horizontalSizeClass) private var sizeClass
-    private var wide: Bool { sizeClass == .regular }
 
-    private func dayButton(_ d: DayGroup) -> some View {
+    var body: some View {
         Button {
             app.scrollTarget = bucket.timeBucket
             withAnimation(.snappy) { app.scale = .all }
-        } label: { DayCard(group: d) }
+        } label: { MonthCard(bucket: bucket) }
         .buttonStyle(.plain)
-    }
-
-    var body: some View {
-        let days = timeline.days(in: bucket.timeBucket)
-        if days.isEmpty {
-            RoundedRectangle(cornerRadius: 24).fill(Color.appFill)
-                .frame(height: 230).padding(.horizontal, 16).padding(.vertical, 5)
-                .listRowInsets(EdgeInsets()).listRowSeparator(.hidden).listRowBackground(Color.clear)
-                .task { await timeline.load(bucket.timeBucket) }
-        } else if wide {
-            // iPad: zwei Tage nebeneinander statt bildschirmbreiter Karten (GitHub #47)
-            ForEach(Array(stride(from: 0, to: days.count, by: 2)), id: \.self) { i in
-                HStack(spacing: 12) {
-                    ForEach(days[i..<min(i + 2, days.count)]) { d in dayButton(d) }
-                    if i + 1 >= days.count { Color.clear.frame(maxWidth: .infinity) }
-                }
-                .padding(.horizontal, 16).padding(.vertical, 5)
-                .listRowInsets(EdgeInsets()).listRowSeparator(.hidden).listRowBackground(Color.clear)
-                .onAppear { timeline.touch(bucket.timeBucket); subtitle = String(Calendar.wall.component(.year, from: days[i].day)) }
-            }
-        } else {
-            ForEach(days) { d in
-                dayButton(d)
-                .padding(.horizontal, 16).padding(.vertical, 5)
-                .listRowInsets(EdgeInsets()).listRowSeparator(.hidden).listRowBackground(Color.clear)
-                .onAppear { timeline.touch(bucket.timeBucket); subtitle = String(Calendar.wall.component(.year, from: d.day)) }
-            }
+        .padding(.horizontal, 16).padding(.vertical, 6)
+        .onAppear {
+            timeline.touch(bucket.timeBucket)
+            subtitle = String(Calendar.wall.component(.year, from: bucket.monthDate))
         }
+        .task { if timeline.assets(bucket.timeBucket) == nil { await timeline.load(bucket.timeBucket) } }
     }
 }
 
-struct DayCard: View {
-    let group: DayGroup
+struct MonthCard: View {
+    let bucket: TimeBucket
+    @Environment(TimelineStore.self) private var timeline
+
     var body: some View {
-        let others = Array(group.assets.filter { $0.id != group.keyAsset.id }.prefix(2))
+        let days = timeline.days(in: bucket.timeBucket)
+        // Titelbilder: die Tage mit den meisten Aufnahmen (wie Apples Monatskarten), in Datumsfolge
+        let keys = days.sorted { $0.assets.count > $1.assets.count }.prefix(3).sorted { $0.day < $1.day }.map(\.keyAsset)
+        let places = Dictionary(grouping: days.compactMap(\.place), by: { $0 }).sorted { $0.value.count > $1.value.count }.prefix(2).map(\.key)
         HStack(spacing: 2) {
-            AssetThumb(id: group.keyAsset.id, size: .preview)
-            if others.count == 2 {
-                VStack(spacing: 2) {
-                    ForEach(others) { a in AssetThumb(id: a.id) }
-                }
-                .frame(width: 118)
+            if let first = keys.first { AssetThumb(id: first.id, size: .preview) } else { Color.appFill }
+            if keys.count == 3 {
+                VStack(spacing: 2) { ForEach(keys.dropFirst()) { a in AssetThumb(id: a.id) } }
+                    .frame(width: 118)
             }
         }
         .frame(height: 230)
         .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
         .overlay(alignment: .bottomLeading) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(group.title).font(.system(size: 22, weight: .bold))
-                Text(group.subtitle)
-                    .font(.system(size: 13, weight: .semibold)).opacity(0.85)
+                Text(Fmt.monthYear.string(from: bucket.monthDate)).font(.system(size: 24, weight: .bold))
+                Text((places.isEmpty ? "" : places.joined(separator: ", ") + " · ") + String(localized: "\(bucket.count) Objekte"))
+                    .font(.system(size: 13, weight: .semibold)).opacity(0.85).lineLimit(1)
             }
             .foregroundStyle(.white)
             .shadow(color: .black.opacity(0.5), radius: 8)
             .padding(18)
         }
-        .overlay(alignment: .topTrailing) {
-            if group.assets.count > 3 {
-                Text("\(group.assets.count)")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 10).padding(.vertical, 5)
-                    .glassEffect(.regular, in: .capsule)
-                    .padding(12)
-            }
-        }
+        .contentShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
     }
 }
 
