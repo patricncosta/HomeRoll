@@ -86,7 +86,11 @@ def qr_found(asset_id, key):
     if img is None: return False
     det = cv2.QRCodeDetector()
     for im in (img, cv2.resize(img, None, fx=1.6, fy=1.6)):
-        text, _, _ = det.detectAndDecode(im)
+        # manche Fotos lassen OpenCV beim Entschlüsseln abbrechen (contourArea 0) → wie „kein QR-Code“ (GitHub #77)
+        try:
+            text, _, _ = det.detectAndDecode(im)
+        except cv2.error:
+            continue
         if text: return True
     return False
 
@@ -147,7 +151,11 @@ def run_once(state):
                 if not rows: continue
                 by_cat = {}
                 for r in rows:
-                    cats = classify(r, prompts, labels, key)
+                    # ein Fehler bei einem Foto darf nicht den ganzen Stapel (und damit alle folgenden) blockieren
+                    try:
+                        cats = classify(r, prompts, labels, key)
+                    except Exception as e:
+                        log(f"  {r[2]}: übersprungen ({e})"); cats = set()
                     if DRY and cats: log(f"  {r[2]}: {', '.join(sorted(cats))}")
                     for c in cats: by_cat.setdefault(c, []).append(r[0])
                 summary = ", ".join(f"{c} {len(a)}" for c, a in sorted(by_cat.items()))
